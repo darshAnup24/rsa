@@ -1,0 +1,66 @@
+Secure Key Exchange Module (C)
+
+TL;DR
+1. This module securely exchanges AES session material (key + IV).
+2. This module does not encrypt file or text payload data itself.
+3. The encryption module uses the returned AES key + IV for actual content encryption.
+
+Files included
+1. key_exchange.h
+2. key_exchange.c
+3. test_handshake.c
+4. Makefile
+
+What this module does
+1. Server generates 2048-bit RSA keypair.
+2. Server sends public key PEM with 4-byte big-endian length prefix.
+3. Client receives PEM, generates fresh AES-256 key (32 bytes) and IV (16 bytes).
+4. Client encrypts key+IV bundle (48 bytes) using RSA-OAEP with SHA-256.
+5. Client sends encrypted bundle with 4-byte length prefix.
+6. Server decrypts and returns AES key + IV.
+
+What this module does NOT do
+1. It does not encrypt or decrypt file contents.
+2. It does not do chunking, file I/O, or transfer retry logic.
+3. It does not perform integrity verification for payload data.
+
+Security choices
+1. OAEP padding is used (not PKCS1v1.5).
+2. SHA-256 is used for OAEP and MGF1.
+3. Fresh random key and IV are generated per handshake.
+4. recv/send are implemented as exact-length loops.
+5. Raw key/IV values are never printed.
+
+Public API
+1. ke_generate_rsa_keypair(EVP_PKEY **out_private_key)
+2. ke_serialize_public_key_pem(EVP_PKEY *private_key, unsigned char **out_pem, size_t *out_pem_len)
+3. ke_server_handshake(int conn_fd, EVP_PKEY *private_key, const unsigned char *public_key_pem, size_t public_key_pem_len, unsigned char out_aes_key[32], unsigned char out_iv[16])
+4. ke_client_handshake(int conn_fd, unsigned char out_aes_key[32], unsigned char out_iv[16])
+5. ke_status_string(ke_status status)
+
+Expected integration points
+Server side
+1. Call ke_generate_rsa_keypair once at startup.
+2. Call ke_serialize_public_key_pem once after key generation.
+3. For each accepted client socket, call ke_server_handshake.
+4. Pass returned AES key + IV to the encryption/file-transfer module.
+
+Client side
+1. Right after connect(), call ke_client_handshake.
+2. Pass returned AES key + IV to the encryption/file-transfer module.
+
+Build and test
+1. Ensure OpenSSL dev package is installed (libssl-dev on Debian/Ubuntu).
+2. Run: make
+3. Run: ./test_handshake
+4. Expected output: Handshake test PASSED
+
+Error handling contract
+1. Returns ke_status codes.
+2. KE_SOCKET_ERROR covers disconnect/short read/write failures.
+3. KE_PROTOCOL_ERROR covers invalid lengths or wrong decrypted payload size.
+4. KE_CRYPTO_ERROR covers OpenSSL failures.
+
+Ownership and cleanup
+1. EVP_PKEY returned by ke_generate_rsa_keypair must be freed with EVP_PKEY_free.
+2. PEM buffer returned by ke_serialize_public_key_pem must be freed with free().
